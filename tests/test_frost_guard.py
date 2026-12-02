@@ -484,7 +484,9 @@ async def test_unknown_temperature_status(hass: HomeAssistant, setup_site) -> No
     assert attr(hass, FROST_LOCK, "temperature_status") == "unknown"
 
 
-async def test_unreadable_temperature_is_unknown(hass: HomeAssistant, setup_site) -> None:
+async def test_unreadable_temperature_is_unknown(
+    hass: HomeAssistant, setup_site
+) -> None:
     _set_temp(hass, 8)
     await setup_site(options=GUARD_OPTS)
     hass.states.async_set(
