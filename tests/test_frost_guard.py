@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     async_capture_events,
     async_get_persistent_notifications,
@@ -20,9 +22,12 @@ from custom_components.helios_tilt.const import (
     EVENT_FROST_SENSOR_RECOVERED,
     EVENT_SNOW_REMOVER,
     EVENT_SNOW_REMOVER_REFUSED,
+    TEMP_OK,
+    TEMP_UNKNOWN,
 )
 from custom_components.helios_tilt.frost_guard import FrostGuard, FrostGuardSettings
 
+from .conftest import WEATHER_ATTRS, panel_of
 from .test_controller import TARGET, advance, attr
 
 FROST_LOCK = "binary_sensor.panel_1_frost_lock"
@@ -109,6 +114,23 @@ def test_restore_does_not_repark() -> None:
     other.restore(data)
     status = other.evaluate(T0 + timedelta(minutes=5), 0.0)
     assert status.locked and not status.should_park
+
+
+def test_restore_skips_invalid_dates() -> None:
+    """A corrupt Store date must not raise; the lock itself is still kept."""
+    g = _guard(enabled=True)
+    g.restore(
+        {
+            "locked": True,
+            "park_issued": True,
+            "locked_since": "not-a-date",
+            "above_since": "26-11-22 10:00",
+        }
+    )
+    assert g.locked is True
+    assert g.park_issued is True
+    assert g.locked_since is None
+    assert g.above_since is None
 
 
 # ---- Home Assistant ----------------------------------------------------------
@@ -372,3 +394,159 @@ async def test_wind_stow_beats_snow_remover(
     await hass.async_block_till_done()
     assert attr(hass, TARGET, "reason") == "wind"
     assert cover.positions[-1] == 0
+
+
+async def test_first_frost_park_yields_to_storm(
+    hass: HomeAssistant, setup_site, cover, weather
+) -> None:
+    """Storm stow wins on the same tick as the one frost-guard park move."""
+    _set_temp(hass, 0)
+    weather(wind_speed=90, wind_gust_speed=100)
+    await setup_site(options=GUARD_OPTS)
+    assert hass.states.get(FROST_LOCK).state == "on"
+    assert attr(hass, TARGET, "reason") == "storm"
+    assert cover.positions[-1] == 0
+
+
+async def test_first_frost_park_does_not_leave_wind_stow(
+    hass: HomeAssistant, setup_site, cover, weather
+) -> None:
+    """If wind stow is already active, the park does not command a new move."""
+    _set_temp(hass, 0)
+    weather(wind_speed=60, wind_gust_speed=65)
+    await setup_site(options=GUARD_OPTS)
+    assert hass.states.get(FROST_LOCK).state == "on"
+    assert attr(hass, TARGET, "reason") == "frost_lock"
+    assert cover.positions == []
+
+
+async def test_frost_lock_cancels_snow_remover(
+    hass: HomeAssistant, setup_site, cover
+) -> None:
+    _set_temp(hass, 8)
+    entry = await setup_site(options={**GUARD_OPTS, "snow_remover_hold": 10})
+    await hass.services.async_call(
+        DOMAIN, "snow_remover", {"entity_id": TARGET}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert panel_of(entry).snow_until is not None
+    assert attr(hass, TARGET, "reason") == "snow_remover"
+    _set_temp(hass, 0)
+    await hass.async_block_till_done()
+    assert hass.states.get(FROST_LOCK).state == "on"
+    assert panel_of(entry).snow_until is None
+    assert attr(hass, TARGET, "reason") == "frost_lock"
+
+
+async def test_snow_remover_survives_restart(
+    hass: HomeAssistant, setup_site, cover
+) -> None:
+    _set_temp(hass, 8)
+    entry = await setup_site(options={**GUARD_OPTS, "snow_remover_hold": 10})
+    await hass.services.async_call(
+        DOMAIN, "snow_remover", {"entity_id": TARGET}, blocking=True
+    )
+    await hass.async_block_till_done()
+    until = panel_of(entry).snow_until
+    assert until is not None
+    assert attr(hass, TARGET, "reason") == "snow_remover"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    restored = panel_of(entry).snow_until
+    assert restored is not None
+    assert restored == until
+    assert attr(hass, TARGET, "reason") == "snow_remover"
+
+
+async def test_snow_remover_refused_during_storm_stow(
+    hass: HomeAssistant, setup_site, cover, weather
+) -> None:
+    _set_temp(hass, 8)
+    refused = async_capture_events(hass, EVENT_SNOW_REMOVER_REFUSED)
+    await setup_site(options={"temperature_sensor": OUTSIDE, "snow_remover_hold": 10})
+    weather(wind_speed=90, wind_gust_speed=100)
+    await hass.async_block_till_done()
+    assert attr(hass, TARGET, "reason") == "storm"
+    before = list(cover.positions)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "snow_remover", {"entity_id": TARGET}, blocking=True
+        )
+    assert cover.positions == before
+    assert refused and refused[0].data["reason"] == "storm"
+
+
+async def test_unknown_temperature_status(hass: HomeAssistant, setup_site) -> None:
+    _set_temp(hass, 8)
+    await setup_site(options=GUARD_OPTS)
+    hass.states.async_set(OUTSIDE, "unknown")
+    await hass.async_block_till_done()
+    assert attr(hass, FROST_LOCK, "temperature_status") == "unknown"
+
+
+async def test_unreadable_temperature_is_unknown(hass: HomeAssistant, setup_site) -> None:
+    _set_temp(hass, 8)
+    await setup_site(options=GUARD_OPTS)
+    hass.states.async_set(
+        OUTSIDE,
+        "not-a-number",
+        {"unit_of_measurement": "°C", "device_class": "temperature"},
+    )
+    await hass.async_block_till_done()
+    assert attr(hass, FROST_LOCK, "temperature_status") == "unknown"
+
+
+async def test_bad_last_reported_is_treated_as_fresh(
+    hass: HomeAssistant, setup_site
+) -> None:
+    _set_temp(hass, 8)
+    entry = await setup_site(options=GUARD_OPTS)
+    site = entry.runtime_data
+    with patch(
+        "custom_components.helios_tilt.controller.dt_util.as_utc",
+        side_effect=TypeError("bad timestamp"),
+    ):
+        temp, status, source = site._frost_temp_status(dt_util.utcnow())
+    assert status == TEMP_OK
+    assert temp == pytest.approx(8)
+    assert source == OUTSIDE
+
+
+async def test_weather_without_temperature_is_unknown(
+    hass: HomeAssistant, setup_site, weather
+) -> None:
+    attrs = {
+        key: value
+        for key, value in WEATHER_ATTRS.items()
+        if key not in ("temperature", "temperature_unit")
+    }
+    hass.states.async_set("weather.home", "sunny", attrs)
+    entry = await setup_site()
+    temp, status, source = entry.runtime_data._frost_temp_status(dt_util.utcnow())
+    assert temp is None
+    assert status == TEMP_UNKNOWN
+    assert source == "weather.home"
+
+
+async def test_weather_with_invalid_temperature_unit(
+    hass: HomeAssistant, setup_site
+) -> None:
+    """An unrecognised unit is ignored instead of raising."""
+    entry = await setup_site()
+    state = State(
+        "weather.home",
+        "sunny",
+        {"temperature": 18, "temperature_unit": "bananas"},
+    )
+    assert entry.runtime_data._weather_temperature(state) is None
+
+
+async def test_frost_lock_detail_empty_when_temp_missing(
+    hass: HomeAssistant, setup_site
+) -> None:
+    _set_temp(hass, 8)
+    entry = await setup_site(options=GUARD_OPTS)
+    site = entry.runtime_data
+    site.frost_temp_status = TEMP_OK
+    site.sources["temperature"] = None
+    assert site._frost_lock_detail() == ""

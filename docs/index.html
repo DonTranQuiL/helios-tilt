@@ -179,6 +179,26 @@ Close countdown  number.&lt;name&gt;_countdown_l2</code></pre>
         </div>
     </section>
 
+    <section id="frost" class="py-20">
+        <div class="max-w-7xl mx-auto px-6 grid lg:grid-cols-2 gap-12 items-start">
+            <div>
+                <h2 class="text-3xl md:text-4xl font-bold text-white mb-4">Frost guard</h2>
+                <p class="text-slate-400 mb-6">Optional, off by default. When the outdoor temperature (your temperature sensor, or the weather entity) reaches the park temperature (default 1&nbsp;&deg;C), Helios issues one move to the frost-guard angle (default 20&deg;) and then locks until the temperature has stayed above the unlock temperature (default 2&nbsp;&deg;C) for the unlock hold (default 45&nbsp;min). The lock survives a restart, so a frozen panel is never commanded again until it has thawed. Storm stow can stay allowed during the lock. The older frost position is unchanged and is not a lock.</p>
+                <ul class="space-y-3 text-sm text-slate-300 list-disc list-inside">
+                    <li><span class="text-white font-semibold">binary_sensor.&lt;panel&gt;_frost_lock</span> shows whether the lock is on, with temperature, sensor status, thresholds, <code class="text-cyan-300">locked_since</code> and <code class="text-cyan-300">unlock_eta</code>.</li>
+                    <li>If the temperature sensor is unavailable, unknown or stale, an already-on lock stays on. Helios also creates a persistent notification, a repair issue (cleared on recovery) and a <code class="text-cyan-300">helios_tilt_frost_sensor_unavailable</code> event.</li>
+                    <li>Engaging and releasing the lock send a notification and a <code class="text-cyan-300">helios_tilt_frost_lock</code> event (<code class="text-cyan-300">action: engaged</code> or <code class="text-cyan-300">released</code>).</li>
+                </ul>
+            </div>
+            <div class="rounded-2xl border border-cyan-500/30 bg-cyan-900/10 p-6">
+                <h3 class="text-xl font-bold text-white mb-3">Snow remover</h3>
+                <p class="text-slate-400 text-sm mb-4">The <span class="text-white font-semibold">button.&lt;panel&gt;_snow_remover</span> button and the <code class="text-cyan-300">helios_tilt.snow_remover</code> action tilt to the maximum angle so snow can slide off, then resume after a configurable hold (default 10&nbsp;min).</p>
+                <p class="text-slate-400 text-sm mb-4">It is refused when frost lock is on, the temperature is at or below the park temperature, the temperature source has no fresh value, or a wind or storm stow is already active. A refusal creates a persistent notification and a <code class="text-cyan-300">helios_tilt_snow_remover_refused</code> event. Wind and storm still win if the weather turns during the hold.</p>
+                <p class="text-xs text-slate-500">Configure these options on the site, then turn frost guard on. Leave the older frost mode off unless you still want the non-locking frost position.</p>
+            </div>
+        </div>
+    </section>
+
     <section id="safety" class="py-20">
         <div class="max-w-5xl mx-auto px-6">
             <div class="rounded-2xl border border-amber-500/30 bg-amber-900/10 p-8">
