@@ -34,6 +34,9 @@ jobs:
           # Also install requirements.txt if you ever use one
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
+          # habluetooth 10 removed util.recover_adapter, which the pytest-homeassistant-custom-component fixtures still patch
+          pip install "habluetooth<10"
+
       - name: Run Pytest and generate coverage
         # LET OP HET SCHUINE STREEPJE HIERONDER: custom_components/
         # Dit vertelt pytest-cov dat het in die map naar ALLE bestanden moet zoeken.
