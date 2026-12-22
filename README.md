@@ -696,6 +696,12 @@ Diagnostics (**⋮ → Download diagnostics**) include the config and live state
 - Forecast-aware daily planning (cloudy day ahead → flatter).
 - Shading horizon per panel.
 
+## Security & Privacy
+
+- **Automated security scanning:** Continuously scanned on every commit, pull request, and weekly schedule with [GitHub CodeQL](https://github.com/DonTranQuiL/helios-tilt/actions/workflows/codeql.yml) and **Dependabot** vulnerability alerts.
+- **No telemetry or tracking:** This integration does not collect analytics or phone home — it only communicates with its configured data source and your local Home Assistant instance.
+- **Responsible disclosure:** Private vulnerability reporting is enabled. See [SECURITY.md](https://github.com/DonTranQuiL/helios-tilt/security/policy) to report a security issue privately.
+
 ## Support
 
 - Docs: [dontranquil.github.io/helios-tilt](https://dontranquil.github.io/helios-tilt/)
